@@ -22,10 +22,16 @@
     document.head.appendChild(sTag);
 
     const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+    const mustHavePhrases = [
+      "I love you", "愛してる", "Мин сине яратам",
+      "I love you", "愛してる", "Мин сине яратам",
+      "I love you", "愛してる", "Мин сине яратам"
+    ];
     const rawPhrases = [
-      "사랑해", "我爱你", "愛してる", "أحبك", "Te amo", "Ti amo", "Te dua", "Amo-te",
+      "I love you", "愛してる", "Мин сине яратам",
+      "사랑해", "我爱你", "أحبك", "Te amo", "Ti amo", "Te dua", "Amo-te",
       "S'agapo", "Σ'αγαπώ", "Те сакам", "Volim te", "Ljubim te", "Je t'aime",
-      "I love you", "Te quiero", "T'estimo", "Обичам те", "Волим те", "Szeretlek",
+      "Te quiero", "T'estimo", "Обичам те", "Волим те", "Szeretlek",
       "Miluji tě", "Te iubesc", "Kocham Cię", "Ina son ku", "Mo nifẹ rẹ", "Mahal kita",
       "Nakupenda", "Anh yêu em", "Я тебя кохаю", "Я цябе кахаю", "Люблю цябе",
       "Mi amas vin", "Es tevi mīlu", "Aš tave myliu", "Ég elska tig", "Eu te amo",
@@ -38,11 +44,6 @@
     ];
     const colors = ["#ff2a6d", "#ff4d88", "#ff759f", "#ff1e56", "#ff8fab", "#ffb3c6"];
     let animId;
-
-    function seededRandom(seed) {
-      let x = Math.sin(seed++) * 10000;
-      return x - Math.floor(x);
-    }
 
     function getHeartPoly(cx, cy, s) {
       const pts = [];
@@ -72,23 +73,35 @@
       return res;
     }
 
-    function fillSpan(left, right, lib, recent, minGap, seedObj) {
+    function fillSpan(left, right, lib, recent, minGap, priorityQueue) {
       const avail = right - left;
       if (avail < 14) return [];
       const items = []; let curW = 0;
       while (true) {
         const rem = avail - curW - (items.length ? minGap : 0);
         if (rem < 12) break;
-        let pool = lib.filter(it => it.w <= rem && !recent.includes(it.text));
-        if (!pool.length) pool = lib.filter(it => it.w <= rem);
-        if (!pool.length) break;
-        pool.sort((a, b) => b.w - a.w);
-        const slice = rem < 55 ? pool.slice(0, 3) : pool.slice(0, Math.min(10, pool.length));
-        const chosen = slice[Math.floor(seededRandom(seedObj.v++) * slice.length)];
+
+        let chosen = null;
+        if (priorityQueue.length > 0) {
+          const pIdx = priorityQueue.findIndex(item => item.w <= rem);
+          if (pIdx !== -1 && Math.random() < 0.45) {
+            chosen = priorityQueue.splice(pIdx, 1)[0];
+          }
+        }
+
+        if (!chosen) {
+          let pool = lib.filter(it => it.w <= rem && !recent.includes(it.text));
+          if (!pool.length) pool = lib.filter(it => it.w <= rem);
+          if (!pool.length) break;
+          pool.sort((a, b) => b.w - a.w);
+          const slice = rem < 55 ? pool.slice(0, 3) : pool.slice(0, Math.min(12, pool.length));
+          chosen = slice[Math.floor(Math.random() * slice.length)];
+        }
+
         items.push(chosen);
         curW += chosen.w + (items.length > 1 ? minGap : 0);
         recent.push(chosen.text);
-        if (recent.length > 26) recent.shift();
+        if (recent.length > 22) recent.shift();
       }
       if (!items.length) return [];
       const totalW = items.reduce((s, it) => s + it.w, 0);
@@ -117,10 +130,13 @@
       const poly = getHeartPoly(cx, cy, s);
       const fs = Math.max(7.5, Math.min(13, s * 0.65)), mainFs = Math.round(fs * 1.32);
       const fontBase = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      const seedObj = { v: 42 };
 
       ctx.font = `600 ${fs}px ${fontBase}`;
       const lib = rawPhrases.map(text => ({ text, w: ctx.measureText(text).width }));
+      const priorityQueue = mustHavePhrases
+        .map(text => ({ text, w: ctx.measureText(text).width }))
+        .sort(() => Math.random() - 0.5);
+
       ctx.font = `700 ${mainFs}px ${fontBase}`;
       const mainText = "Я тебя люблю", mainW = ctx.measureText(mainText).width;
 
@@ -138,15 +154,15 @@
         ints.forEach(([x1, x2]) => {
           const pushWords = (arr) => arr.forEach((it, i) => {
             const dist = Math.hypot((it.x + it.w / 2 - cx) / (15 * s), (y - targetY) / (15 * s));
-            words.push({ text: it.text, x: it.x, y, isMain: false, color: colors[(words.length + i) % colors.length], showAt: Math.max(0, (1.15 - dist) * 1600) + seededRandom(seedObj.v++) * 180 });
+            words.push({ text: it.text, x: it.x, y, isMain: false, color: colors[(words.length + i) % colors.length], showAt: Math.max(0, (1.15 - dist) * 1600) + Math.random() * 180 });
           });
 
           if (rIdx === centerIdx && x1 < cx && x2 > cx) {
             const mainX = cx - mainW / 2;
-            pushWords(fillSpan(x1, mainX - 8, lib, recent, 5, seedObj));
+            pushWords(fillSpan(x1, mainX - 8, lib, recent, 5, priorityQueue));
             words.push({ text: mainText, x: mainX, y, isMain: true, color: "#fff", showAt: 1350 });
-            pushWords(fillSpan(mainX + mainW + 8, x2, lib, recent, 5, seedObj));
-          } else pushWords(fillSpan(x1, x2, lib, recent, 5, seedObj));
+            pushWords(fillSpan(mainX + mainW + 8, x2, lib, recent, 5, priorityQueue));
+          } else pushWords(fillSpan(x1, x2, lib, recent, 5, priorityQueue));
         });
       });
 
@@ -238,4 +254,3 @@
   </script>
 </body>
 </html>
-
