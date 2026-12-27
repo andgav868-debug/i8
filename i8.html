@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Heart</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+    body {
+      background: #05020a;
+      overflow: hidden;
+      width: 100vw;
+      height: 100vh;
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <script>
+    const tg = window.Telegram?.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      tg.setHeaderColor?.('#05020a');
+      tg.setBackgroundColor?.('#05020a');
+    }
+
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+
+    const rawPhrases = [
+      "사랑해", "我爱你", "愛してる", "أحبك", "Te amo", "Ti amo", "Te dua", "Amo-te",
+      "S'agapo", "Σ'αγαπώ", "Те сакам", "Volim te", "Ljubim te", "Je t'aime",
+      "I love you", "Te quiero", "T'estimo", "Обичам те", "Волим те", "Szeretlek",
+      "Miluji tě", "Te iubesc", "Kocham Cię", "Ina son ku", "Mo nifẹ rẹ", "Mahal kita",
+      "Nakupenda", "Anh yêu em", "Я тебя кохаю", "Я цябе кахаю", "Люблю цябе",
+      "Mi amas vin", "Es tevi mīlu", "Aš tave myliu", "Ég elska tig", "Eu te amo",
+      "Ich liebe dich", "Ik hou van jou", "Jag älskar dig", "Jeg elsker deg",
+      "Seni seviyorum", "Saya cinta kamu", "Aloha wau ia oe", "Ngiyakuthanda",
+      "Ek het jou lief", "Ma armastan sind", "Мен сені сүйемін", "Ke a go rata",
+      "Ndimakukonda", "Tá grá agam duit", "Minä rakastan sinua", "Rwy'n dy garu di",
+      "მიყვარხარ", "Ես քեզ սիրում եմ", "אני אוהב אותך", "ฉันรักคุณ", "Phom rak khun",
+      "Saranghae", "Wo ai ni", "Aishiteru", "Ana behibek", "Kuv hlub koj", "Naku penda"
+    ];
+
+    const colors = ["#ff2a6d", "#ff4d88", "#ff759f", "#ff1e56", "#ff8fab", "#ffb3c6"];
+    let animId;
+
+    function getHeartPoly(cx, cy, s) {
+      const pts = [];
+      for (let i = 0; i <= 360; i++) {
+        const t = (Math.PI * 2 * i) / 360;
+        const x = 16 * Math.pow(Math.sin(t), 3);
+        const y = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+        pts.push({ x: cx + x * s, y: cy + y * s });
+      }
+      return pts;
+    }
+
+    function getIntervals(y, poly, cx) {
+      const xs = [];
+      for (let i = 0; i < poly.length - 1; i++) {
+        const p1 = poly[i], p2 = poly[i + 1];
+        if ((p1.y <= y && p2.y > y) || (p2.y <= y && p1.y > y)) {
+          xs.push(p1.x + ((y - p1.y) * (p2.x - p1.x)) / (p2.y - p1.y));
+        }
+      }
+      xs.sort((a, b) => a - b);
+      const res = [];
+      for (let i = 0; i + 1 < xs.length; i += 2) {
+        if (xs[i] < cx && xs[i + 1] > cx) {
+          const half = (Math.abs(cx - xs[i]) + Math.abs(xs[i + 1] - cx)) / 2;
+          res.push([cx - half, cx + half]);
+        } else {
+          res.push([xs[i], xs[i + 1]]);
+        }
+      }
+      return res;
+    }
+
+    function fillSpan(left, right, lib, recent, minGap) {
+      const avail = right - left;
+      if (avail < 18) return [];
+      const items = [];
+      let curW = 0;
+      while (true) {
+        const rem = avail - curW - (items.length ? minGap : 0);
+        if (rem < 16) break;
+        let pool = lib.filter(it => it.w <= rem && !recent.includes(it.text));
+        if (!pool.length) pool = lib.filter(it => it.w <= rem);
+        if (!pool.length) break;
+        pool.sort((a, b) => b.w - a.w);
+        const slice = rem < 65 ? pool.slice(0, 3) : pool.slice(0, Math.min(10, pool.length));
+        const chosen = slice[Math.floor(Math.random() * slice.length)];
+        items.push(chosen);
+        curW += chosen.w + (items.length > 1 ? minGap : 0);
+        recent.push(chosen.text);
+        if (recent.length > 26) recent.shift();
+      }
+      if (!items.length) return [];
+      const totalW = items.reduce((s, it) => s + it.w, 0);
+      const gap = items.length > 1 ? (avail - totalW) / (items.length - 1) : 0;
+      let curX = items.length === 1 ? left + (avail - totalW) / 2 : left;
+      return items.map(it => {
+        const o = { text: it.text, x: curX, w: it.w };
+        curX += it.w + gap;
+        return o;
+      });
+    }
+
+    function drawAurora(ctx, W, H, dt) {
+      const t = dt * 0.00055;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      const ribbons = [
+        { yBase: 0.24, amp: 0.07, freq: 2.1, speed: 1.0, height: 0.34, c1: 'rgba(130, 35, 195, 0.22)', c2: 'rgba(255, 42, 109, 0.14)' },
+        { yBase: 0.38, amp: 0.09, freq: 1.6, speed: -0.8, height: 0.38, c1: 'rgba(20, 185, 165, 0.14)', c2: 'rgba(155, 45, 220, 0.18)' },
+        { yBase: 0.52, amp: 0.06, freq: 2.6, speed: 1.2, height: 0.30, c1: 'rgba(255, 55, 130, 0.15)', c2: 'rgba(70, 90, 235, 0.14)' }
+      ];
+
+      ribbons.forEach((rb, idx) => {
+        ctx.beginPath();
+        const steps = 40;
+        const topPts = [];
+        const botPts = [];
+
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const x = u * W;
+          const wave = Math.sin(u * Math.PI * rb.freq + t * rb.speed + idx) * (H * rb.amp)
+                     + Math.cos(u * Math.PI * (rb.freq * 1.7) - t * 0.7) * (H * rb.amp * 0.45);
+          const yCenter = H * rb.yBase + wave;
+          const bandH = H * rb.height * (0.75 + 0.25 * Math.sin(u * Math.PI * 2 + t + idx));
+          topPts.push({ x, y: yCenter - bandH * 0.5 });
+          botPts.push({ x, y: yCenter + bandH * 0.5 });
+        }
+
+        ctx.moveTo(topPts[0].x, topPts[0].y);
+        for (let i = 1; i < topPts.length; i++) ctx.lineTo(topPts[i].x, topPts[i].y);
+        for (let i = botPts.length - 1; i >= 0; i--) ctx.lineTo(botPts[i].x, botPts[i].y);
+        ctx.closePath();
+
+        const grad = ctx.createLinearGradient(0, H * (rb.yBase - 0.2), 0, H * (rb.yBase + 0.25));
+        grad.addColorStop(0, 'rgba(5, 2, 10, 0)');
+        grad.addColorStop(0.35, rb.c1);
+        grad.addColorStop(0.65, rb.c2);
+        grad.addColorStop(1, 'rgba(5, 2, 10, 0)');
+
+        ctx.fillStyle = grad;
+        ctx.fill();
+      });
+
+      ctx.restore();
+    }
+
+    // Отрисовка мини-сердечка
+    function drawMiniHeart(ctx, x, y, size, color, glowAlpha) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.beginPath();
+      const s = size * 0.55;
+      ctx.moveTo(0, s * 0.35);
+      ctx.bezierCurveTo(-s, -s * 0.45, -s * 1.8, s * 0.55, 0, s * 1.55);
+      ctx.bezierCurveTo(s * 1.8, s * 0.55, s, -s * 0.45, 0, s * 0.35);
+      ctx.closePath();
+
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 10 * glowAlpha;
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Отрисовка четырёхлучевой искры
+    function drawSparkle(ctx, x, y, r, color) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.fillStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.moveTo(0, -r);
+      ctx.quadraticCurveTo(0, 0, r, 0);
+      ctx.quadraticCurveTo(0, 0, 0, r);
+      ctx.quadraticCurveTo(0, 0, -r, 0);
+      ctx.quadraticCurveTo(0, 0, 0, -r);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Гирлянды из мини-сердечек и искр сверху, снизу и вдоль боковых краёв
+    function drawGarlands(ctx, W, H, dt) {
+      const fade = Math.min(1, dt / 1200);
+      if (fade <= 0) return;
+
+      const t = dt * 0.0022;
+      ctx.save();
+
+      // 1. Верхняя гирлянда (провисающие дуги)
+      const topSwags = Math.max(2, Math.round(W / 170));
+      const topSegW = W / topSwags;
+      const topSag = Math.min(28, H * 0.042);
+      const topBaseY = 12;
+
+      ctx.strokeStyle = `rgba(255, 130, 175, ${0.22 * fade})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < topSwags; i++) {
+        const x0 = i * topSegW;
+        const x1 = (i + 1) * topSegW;
+        const xm = (x0 + x1) / 2;
+        if (i === 0) ctx.moveTo(x0, topBaseY);
+        ctx.quadraticCurveTo(xm, topBaseY + topSag * 2, x1, topBaseY);
+      }
+      ctx.stroke();
+
+      const topCount = Math.max(10, Math.floor(W / 32));
+      for (let i = 1; i < topCount; i++) {
+        const u = i / topCount;
+        const x = u * W;
+        const localU = (u * topSwags) % 1;
+        const sagOffset = 4 * topSag * localU * (1 - localU);
+        const y = topBaseY + sagOffset + 4;
+
+        const twinkle = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t + i * 1.3));
+        ctx.globalAlpha = fade * twinkle;
+
+        if (i % 2 === 0) {
+          drawMiniHeart(ctx, x, y, 5.2, i % 4 === 0 ? '#ff4d88' : '#ff9ebb', twinkle);
+        } else {
+          drawSparkle(ctx, x, y + 2, 4.2, '#ffe3f0');
+        }
+      }
+
+      // 2. Нижняя гирлянда (зеркальные дуги снизу)
+      const botBaseY = H - 14;
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = `rgba(255, 130, 175, ${0.22 * fade})`;
+      ctx.beginPath();
+      for (let i = 0; i < topSwags; i++) {
+        const x0 = i * topSegW;
+        const x1 = (i + 1) * topSegW;
+        const xm = (x0 + x1) / 2;
+        if (i === 0) ctx.moveTo(x0, botBaseY);
+        ctx.quadraticCurveTo(xm, botBaseY - topSag * 2, x1, botBaseY);
+      }
+      ctx.stroke();
+
+      for (let i = 1; i < topCount; i++) {
+        const u = i / topCount;
+        const x = u * W;
+        const localU = (u * topSwags) % 1;
+        const sagOffset = 4 * topSag * localU * (1 - localU);
+        const y = botBaseY - sagOffset - 6;
+
+        const twinkle = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t + i * 1.7 + 2));
+        ctx.globalAlpha = fade * twinkle;
+
+        if (i % 2 === 1) {
+          drawMiniHeart(ctx, x, y, 5.2, i % 4 === 1 ? '#ff4d88' : '#ff9ebb', twinkle);
+        } else {
+          drawSparkle(ctx, x, y, 4.2, '#ffe3f0');
+        }
+      }
+
+      // 3. Деликатные вертикальные нити-подвески вдоль левого и правого краёв
+      const sideMargin = Math.max(12, W * 0.032);
+      const sideStartY = topBaseY + 14;
+      const sideEndY = botBaseY - 14;
+      const sideCount = Math.max(6, Math.floor((sideEndY - sideStartY) / 58));
+
+      [sideMargin, W - sideMargin].forEach((sx, sideIdx) => {
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = `rgba(255, 130, 175, ${0.14 * fade})`;
+        ctx.beginPath();
+        ctx.moveTo(sx, sideStartY);
+        ctx.lineTo(sx, sideEndY);
+        ctx.stroke();
+
+        for (let j = 1; j < sideCount; j++) {
+          const sy = sideStartY + ((sideEndY - sideStartY) * j) / sideCount;
+          const sway = Math.sin(t * 0.8 + j + sideIdx * 3) * 2.5;
+          const twinkle = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * 1.1 + j * 1.9 + sideIdx));
+          ctx.globalAlpha = fade * twinkle * 0.85;
+
+          if (j % 2 === 0) {
+            drawMiniHeart(ctx, sx + sway, sy, 4.4, '#ff759f', twinkle);
+          } else {
+            drawSparkle(ctx, sx + sway, sy, 3.6, '#ffd6e8');
+          }
+        }
+      });
+
+      ctx.restore();
+    }
+
+    function start() {
+      cancelAnimationFrame(animId);
+      const dpr = window.devicePixelRatio || 1;
+      const W = window.innerWidth, H = window.innerHeight;
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // Оставляем аккуратные поля по периметру под гирлянды
+      const s = Math.min((W * 0.80) / 32, ((H - 76) * 0.82) / 29.5);
+      const cx = W / 2, cy = H * 0.48 - 1.8 * s, targetY = cy + 2.0 * s;
+      const poly = getHeartPoly(cx, cy, s);
+      const fs = Math.max(9, Math.min(13, Math.round(s * 0.82))), mainFs = Math.round(fs * 1.28);
+      const fontBase = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
+      ctx.font = `600 ${fs}px ${fontBase}`;
+      const lib = rawPhrases.map(text => ({ text, w: ctx.measureText(text).width }));
+      ctx.font = `700 ${mainFs}px ${fontBase}`;
+      const mainText = "Я тебя люблю", mainW = ctx.measureText(mainText).width;
+
+      const words = [], rowH = fs * 1.48, recent = [], rowYs = [];
+      for (let y = cy - 11.4 * s; y <= cy + 16.4 * s; y += rowH) rowYs.push(y);
+
+      let centerIdx = 0, bestDiff = Infinity;
+      rowYs.forEach((y, i) => {
+        const d = Math.abs(y - targetY);
+        if (d < bestDiff) { bestDiff = d; centerIdx = i; }
+      });
+
+      rowYs.forEach((y, rIdx) => {
+        const tInt = getIntervals(y - fs * 0.45, poly, cx);
+        const bInt = getIntervals(y + fs * 0.45, poly, cx);
+        const ints = [];
+        tInt.forEach(([tx1, tx2]) => bInt.forEach(([bx1, bx2]) => {
+          if (Math.min(tx2, bx2) > Math.max(tx1, bx1)) ints.push([Math.max(tx1, bx1), Math.min(tx2, bx2)]);
+        }));
+
+        ints.forEach(([x1, x2]) => {
+          const pushWords = (arr) => arr.forEach((it, i) => {
+            const dist = Math.hypot((it.x + it.w / 2 - cx) / (15 * s), (y - targetY) / (15 * s));
+            words.push({
+              text: it.text, x: it.x, y, isMain: false,
+              color: colors[(words.length + i) % colors.length],
+              showAt: Math.max(0, (1.15 - dist) * 1600) + Math.random() * 200
+            });
+          });
+
+          if (rIdx === centerIdx && x1 < cx && x2 > cx) {
+            const mainX = cx - mainW / 2;
+            pushWords(fillSpan(x1, mainX - 10, lib, recent, 6));
+            words.push({ text: mainText, x: mainX, y, isMain: true, color: "#fff", showAt: 1350 });
+            pushWords(fillSpan(mainX + mainW + 10, x2, lib, recent, 6));
+          } else {
+            pushWords(fillSpan(x1, x2, lib, recent, 6));
+          }
+        });
+      });
+
+      const t0 = performance.now();
+      let vibrated = false;
+
+      function render(now) {
+        const dt = now - t0;
+
+        // 1. Ночной градиент
+        const bgGrad = ctx.createRadialGradient(cx, targetY, 10, cx, targetY, Math.max(W, H) * 0.85);
+        bgGrad.addColorStop(0, '#14071d');
+        bgGrad.addColorStop(0.55, '#07030f');
+        bgGrad.addColorStop(1, '#030107');
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, W, H);
+
+        // 2. Северное сияние
+        drawAurora(ctx, W, H, dt);
+
+        // 3. Гирлянды из мини-сердечек и искр по периметру
+        drawGarlands(ctx, W, H, dt);
+
+        // 4. Пульсирующее сердце из фраз
+        const pulse = dt > 2300 ? 1 + 0.032 * Math.sin((dt - 2300) * 0.0042) : 1;
+        if (dt > 2300 && !vibrated) {
+          vibrated = true;
+          window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
+        }
+
+        ctx.save();
+        ctx.translate(cx, targetY); ctx.scale(pulse, pulse); ctx.translate(-cx, -targetY);
+        ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+
+        for (let i = 0; i < words.length; i++) {
+          const item = words[i], a = Math.min(1, Math.max(0, (dt - item.showAt) / 480));
+          if (a <= 0) continue;
+          ctx.globalAlpha = a;
+          if (item.isMain) {
+            ctx.font = `700 ${mainFs}px ${fontBase}`;
+            ctx.shadowColor = "#ff2a6d"; ctx.shadowBlur = 16; ctx.fillStyle = "#ffffff";
+            ctx.fillText(item.text, item.x, item.y);
+            ctx.shadowBlur = 0;
+          } else {
+            ctx.font = `600 ${fs}px ${fontBase}`;
+            ctx.fillStyle = item.color;
+            ctx.fillText(item.text, item.x, item.y);
+          }
+        }
+        ctx.restore();
+
+        animId = requestAnimationFrame(render);
+      }
+      animId = requestAnimationFrame(render);
+    }
+
+    start();
+    canvas.addEventListener('click', start);
+    window.addEventListener('resize', start);
+  </script>
+</body>
+</html>
